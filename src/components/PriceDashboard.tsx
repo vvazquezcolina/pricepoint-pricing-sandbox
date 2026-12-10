@@ -5,9 +5,11 @@ import type { RoomSummary, SuggestPriceOutput } from '@/lib/types';
 
 interface Props {
   rooms: RoomSummary[];
+  /** No OPENAI_API_KEY on the server: prices come from the rule engine. */
+  demoMode: boolean;
 }
 
-export default function PriceDashboard({ rooms }: Props) {
+export default function PriceDashboard({ rooms, demoMode }: Props) {
   const [selectedRoomId, setSelectedRoomId] = useState(rooms[0]?.id ?? '');
   const [date, setDate] = useState(() => {
     const d = new Date();
@@ -19,14 +21,12 @@ export default function PriceDashboard({ rooms }: Props) {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<SuggestPriceOutput | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [demoMessage, setDemoMessage] = useState<string | null>(null);
 
   const selectedRoom = rooms.find((r) => r.id === selectedRoomId);
 
   async function onSuggest() {
     setError(null);
     setResult(null);
-    setDemoMessage(null);
     setLoading(true);
     try {
       const body: Record<string, unknown> = { roomId: selectedRoomId, date };
@@ -42,11 +42,7 @@ export default function PriceDashboard({ rooms }: Props) {
       });
       const json = await res.json();
       if (!res.ok) {
-        if (json.mode === 'demo') {
-          setDemoMessage(json.detail ?? json.error);
-        } else {
-          setError(json.error ?? `HTTP ${res.status}`);
-        }
+        setError(json.error ?? `HTTP ${res.status}`);
       } else {
         setResult(json as SuggestPriceOutput);
       }
@@ -98,7 +94,14 @@ export default function PriceDashboard({ rooms }: Props) {
       </section>
 
       <section>
-        <h2 className="text-lg font-semibold mb-3">Ask AI for a price</h2>
+        <h2 className="text-lg font-semibold mb-3 flex items-center gap-2">
+          {demoMode ? 'Get a price suggestion' : 'Ask AI for a price'}
+          {demoMode && (
+            <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900">
+              demo mode
+            </span>
+          )}
+        </h2>
         {selectedRoom && (
           <div className="space-y-4">
             <label className="block">
@@ -154,13 +157,6 @@ export default function PriceDashboard({ rooms }: Props) {
               </div>
             )}
 
-            {demoMessage && (
-              <div className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 whitespace-pre-line">
-                <strong className="block mb-1">Demo mode</strong>
-                {demoMessage}
-              </div>
-            )}
-
             {result && (
               <div className="rounded border border-line p-4 space-y-2 text-sm">
                 <div className="flex justify-between items-baseline">
@@ -171,9 +167,18 @@ export default function PriceDashboard({ rooms }: Props) {
                 </div>
                 <p className="text-muted leading-relaxed">{result.reasoning}</p>
                 <div className="text-xs text-muted border-t border-line pt-2">
-                  Model: <code>{result.modelUsed}</code> · Cache hit:{' '}
-                  <code>{result.cacheHit ? 'yes' : 'no'}</code> · Tokens:{' '}
-                  {result.tokensIn} in / {result.tokensOut} out
+                  {result.mode === 'demo' ? (
+                    <>
+                      Engine: <code>{result.modelUsed}</code> · demo mode, no
+                      LLM call, $0 cost
+                    </>
+                  ) : (
+                    <>
+                      Model: <code>{result.modelUsed}</code> · Cache hit:{' '}
+                      <code>{result.cacheHit ? 'yes' : 'no'}</code> · Tokens:{' '}
+                      {result.tokensIn} in / {result.tokensOut} out
+                    </>
+                  )}
                 </div>
               </div>
             )}
