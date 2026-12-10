@@ -16,6 +16,8 @@ export const SuggestPriceInputSchema = z.object({
 export type SuggestPriceInput = z.infer<typeof SuggestPriceInputSchema>;
 
 export interface SuggestPriceOutput {
+  /** 'live' = LLM call; 'demo' = rule engine, no API key needed. */
+  mode: 'live' | 'demo';
   suggestionId: string;
   roomId: string;
   date: string;

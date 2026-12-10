@@ -1,12 +1,16 @@
 /**
- * POST /api/suggest-price — ask the LLM for a price suggestion for one
- * room+date combination.
+ * POST /api/suggest-price — price suggestion for one room+date combination.
+ *
+ * Two modes, picked by whether OPENAI_API_KEY is set:
+ * - live: asks the LLM (lib/llm.ts).
+ * - demo: deterministic rule engine + templated explanation
+ *   (lib/demo-pricing.ts). Zero cost, so the public demo needs no key.
  *
  * Boundary validation: SuggestPriceInputSchema (zod).
- * Rate limit: 5 requests per IP per hour (in-memory, see lib/rate-limit.ts).
+ * Rate limit (live mode only, it exists to cap spend): 5 requests per IP per
+ * hour (in-memory, see lib/rate-limit.ts).
  * Failure modes:
  * - Rate limit exceeded → 429
- * - Demo mode (no API key) → 503
  * - Malformed input → 400
  * - Room not found → 404
  * - AI inference fails → 502
@@ -21,6 +25,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { suggestPrice as callLLM } from '@/lib/llm';
+import { suggestDemoPrice } from '@/lib/demo-pricing';
 import { checkRateLimit } from '@/lib/rate-limit';
 import {
   SuggestPriceInputSchema,
@@ -38,9 +43,10 @@ function getClientIp(req: Request): string {
 }
 
 export async function POST(req: Request) {
-  const ip = getClientIp(req);
-  const limit = checkRateLimit(ip);
-  if (!limit.allowed) {
+  const mode = process.env.OPENAI_API_KEY ? 'live' : 'demo';
+  const limit =
+    mode === 'live' ? checkRateLimit(getClientIp(req)) : null;
+  if (limit && !limit.allowed) {
     return NextResponse.json(
       {
         error: 'Rate limit exceeded',
@@ -75,20 +81,6 @@ export async function POST(req: Request) {
   }
   const { roomId, date, occupancyHint, contextNote } = parsed.data;
 
-  // Demo-mode guard: when no API key is set (e.g. someone forks the repo
-  // without configuring it), short-circuit before any expensive work.
-  if (!process.env.OPENAI_API_KEY) {
-    return NextResponse.json(
-      {
-        mode: 'demo',
-        error: 'Demo mode — this deployment runs without an API key',
-        detail:
-          'To see real AI price suggestions, set OPENAI_API_KEY (locally or as a Vercel env var):\n\ngithub.com/vvazquezcolina/pricepoint-pricing-sandbox',
-      },
-      { status: 503 }
-    );
-  }
-
   const room = await prisma.room.findUnique({ where: { id: roomId } });
   if (!room) {
     return NextResponse.json({ error: 'Room not found' }, { status: 404 });
@@ -105,15 +97,18 @@ export async function POST(req: Request) {
     occupancy = event?.occupancy ?? 0.5;
   }
 
+  const priceInput = {
+    basePrice: room.basePrice,
+    currentPrice: room.currentPrice,
+    date,
+    occupancy,
+    contextNote,
+  };
+
   let aiResult;
   try {
-    aiResult = await callLLM({
-      basePrice: room.basePrice,
-      currentPrice: room.currentPrice,
-      date,
-      occupancy,
-      contextNote,
-    });
+    aiResult =
+      mode === 'live' ? await callLLM(priceInput) : suggestDemoPrice(priceInput);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown AI error';
     return NextResponse.json(
@@ -150,6 +145,7 @@ export async function POST(req: Request) {
   }
 
   const response: SuggestPriceOutput = {
+    mode,
     suggestionId: savedId ?? 'unsaved',
     roomId,
     date,
@@ -162,9 +158,11 @@ export async function POST(req: Request) {
   };
 
   return NextResponse.json(response, {
-    headers: {
-      'X-RateLimit-Remaining': String(limit.remaining),
-      'X-RateLimit-Reset': String(Math.floor(limit.resetAt / 1000)),
-    },
+    headers: limit
+      ? {
+          'X-RateLimit-Remaining': String(limit.remaining),
+          'X-RateLimit-Reset': String(Math.floor(limit.resetAt / 1000)),
+        }
+      : undefined,
   });
 }
