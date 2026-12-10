@@ -5,6 +5,7 @@ import type { RoomSummary } from '@/lib/types';
 export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
+  const demoMode = !process.env.OPENAI_API_KEY;
   const rooms = await prisma.room.findMany({ orderBy: { basePrice: 'asc' } });
   const summaries: RoomSummary[] = rooms.map((r) => ({
     id: r.id,
@@ -36,7 +37,17 @@ export default async function HomePage() {
         </p>
       </header>
 
-      <PriceDashboard rooms={summaries} />
+      {demoMode && (
+        <div className="mb-8 rounded border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <strong>Demo mode.</strong> This deployment runs without an API key,
+          so it costs nothing to try. Prices come from a deterministic rule
+          engine that applies the same guardrails the LLM prompt enforces, and
+          the explanation is a template. Set <code>OPENAI_API_KEY</code> to
+          switch to gpt-5.4-mini.
+        </div>
+      )}
+
+      <PriceDashboard rooms={summaries} demoMode={demoMode} />
 
       <footer className="mt-16 border-t border-line pt-6 text-xs text-muted">
         Built by{' '}
